@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as _dt
 import logging
 import re
+import unicodedata
 from pathlib import Path
 
 from ..core import naming
@@ -67,7 +68,7 @@ def classify(ai, *, text: str, original: Path, kind: str, page_count: int,
         user.append("Allgemeine Hinweise des Nutzers (immer beachten):\n" + "\n".join(f"- {h}" for h in user_hints))
     if excluded:
         user.append("Der Nutzer hat diese Ordner für dieses Dokument abgelehnt, nicht verwenden: "
-                    + ", ".join(excluded))
+                    + ", ".join(_nfc_list(excluded)))
     if doc_hint:
         user.append(f"HINWEIS DES NUTZERS ZU GENAU DIESEM DOKUMENT (hat Vorrang vor allem anderen): {doc_hint}")
     if not allow_new:
@@ -82,12 +83,13 @@ def classify(ai, *, text: str, original: Path, kind: str, page_count: int,
     user.append(f"Dokument (Typ: {type_label}, Originalname: {original.name}, Seiten: {page_count}):\n"
                 f"«{_doc_excerpt(text) or '(kein Text erkennbar)'}»")
 
-    schema = prompts.classify_schema(allowed if allowed or not allow_new else [], persons)
+    # Der KI alles in einer Umlaut-Schreibweise zeigen; _postprocess ordnet über naming.fold zurück
+    schema = prompts.classify_schema(_nfc_list(allowed) if allowed or not allow_new else [], persons)
     if not allow_new and not allowed:
         allowed = folders[:]  # Notfall: alles erlaubt
-        schema = prompts.classify_schema(allowed, persons)
+        schema = prompts.classify_schema(_nfc_list(allowed), persons)
     if not allow_new:
-        schema["properties"]["folder"]["enum"] = allowed or [prompts.NEW_FOLDER]
+        schema["properties"]["folder"]["enum"] = _nfc_list(allowed) or [prompts.NEW_FOLDER]
 
     raw = ai.chat_json(prompts.CLASSIFY_SYSTEM, "\n\n".join(user), schema, "einordnung", max_tokens=650)
     out = _postprocess(raw, original=original, kind=kind, folders=folders, excluded=excluded,
@@ -102,6 +104,15 @@ def classify(ai, *, text: str, original: Path, kind: str, page_count: int,
 FOLDER_BLOCK_BUDGET = 9000  # Zeichen – damit die Anfrage sicher in den KI-Kontext (8192 Token) passt
 
 
+def _nfc_list(items: list[str]) -> list[str]:
+    out = []
+    for f in items:
+        f = unicodedata.normalize("NFC", f)
+        if f not in out:
+            out.append(f)
+    return out
+
+
 def _folder_block(allowed: list[str], folder_info: dict, folder_counts: dict | None, keep_detail: set) -> str:
     """Ordnerliste für die KI; bei sehr vielen Ordnern mit weniger Details, damit nichts überläuft."""
     if not allowed:
@@ -109,7 +120,7 @@ def _folder_block(allowed: list[str], folder_info: dict, folder_counts: dict | N
 
     def line(f: str, level: int) -> str:
         info = folder_info.get(f, {})
-        parts = [f]
+        parts = [unicodedata.normalize("NFC", f)]
         if info.get("desc"):
             parts.append(info["desc"] if level >= 1 else info["desc"][:60])
         if level >= 1 and info.get("scheme"):
@@ -157,18 +168,24 @@ def clean_deadlines(raw) -> list[dict]:
 
 def _postprocess(raw: dict, *, original: Path, kind: str, folders: list[str], excluded: list[str],
                  allow_new: bool, examples: list[dict], new_only_below: bool = False) -> dict:
-    lower_map = {f.lower(): f for f in folders}
-    excluded_lower = {e.lower() for e in excluded}
+    # Vergleich über naming.fold: Umlaute in beiden Schreibweisen (iPhone/Windows), ae/oe/ue, Großschreibung
+    lower_map = {naming.fold(f): f for f in folders}
+    excluded_lower = {naming.fold(e) for e in excluded}
     folder = str(raw.get("folder") or "")
     alt = str(raw.get("alternative_folder") or "")
+    if folder != prompts.NEW_FOLDER:
+        folder = lower_map.get(naming.fold(folder), folder)
+    alt = lower_map.get(naming.fold(alt), alt)
+    excluded = [lower_map.get(naming.fold(e), e) for e in excluded]
     is_new = False
     guessed = False
     if folder == prompts.NEW_FOLDER or folder not in folders or folder in excluded:
         candidate = naming.clean_folder(str(raw.get("new_folder") or ""))
-        if candidate.lower() in lower_map and candidate.lower() not in excluded_lower:
-            folder = lower_map[candidate.lower()]
-        elif (candidate and allow_new and candidate.lower() not in lower_map
-              and (not new_only_below or "/".join(candidate.split("/")[:-1]).lower() in lower_map)):
+        key = naming.fold(candidate)
+        if key in lower_map and key not in excluded_lower:
+            folder = lower_map[key]
+        elif (candidate and allow_new and key not in lower_map
+              and (not new_only_below or naming.fold("/".join(candidate.split("/")[:-1])) in lower_map)):
             folder = "/".join(candidate.split("/")[:naming.MAX_LEVELS])  # höchstens vier Ebenen
             is_new = True
         else:
@@ -176,7 +193,7 @@ def _postprocess(raw: dict, *, original: Path, kind: str, folders: list[str], ex
             fallback = []
             parts = candidate.split("/") if candidate else []
             for n in range(len(parts) - 1, 0, -1):
-                parent = "/".join(parts[:n]).lower()
+                parent = naming.fold("/".join(parts[:n]))
                 if parent in lower_map and parent not in excluded_lower:
                     fallback.append(lower_map[parent])
                     break
@@ -194,7 +211,7 @@ def _postprocess(raw: dict, *, original: Path, kind: str, folders: list[str], ex
     if examples:
         top = examples[0]
         if top.get("score", 0) >= 0.35:
-            if top["folder"] == folder:
+            if naming.same_folder(top["folder"], folder):
                 score += 0.06
             else:
                 score -= 0.25 if top.get("corrected") else 0.15
@@ -274,9 +291,9 @@ def clean_structure(folders: list[dict]) -> list[dict]:
     for f in folders:
         path = naming.clean_folder(str(f.get("path") or ""))
         path = "/".join(path.split("/")[:naming.MAX_LEVELS])
-        if not path or path.lower() in seen:
+        if not path or naming.fold(path) in seen:
             continue
-        seen.add(path.lower())
+        seen.add(naming.fold(path))
         out.append({"path": path,
                     "scheme": str(f.get("scheme") or "JJJJ-MM Dokumentart").strip()[:80],
                     "example": naming.clean_part(str(f.get("example") or ""), "")[:80],
@@ -286,8 +303,8 @@ def clean_structure(folders: list[dict]) -> list[dict]:
         parts = f["path"].split("/")
         for depth in range(1, len(parts)):
             parent = "/".join(parts[:depth])
-            if parent.lower() not in seen:
-                seen.add(parent.lower())
+            if naming.fold(parent) not in seen:
+                seen.add(naming.fold(parent))
                 out.append({"path": parent, "scheme": "JJJJ-MM Dokumentart", "example": "", "desc": ""})
     out.sort(key=lambda f: f["path"].lower())
     return out
@@ -344,13 +361,13 @@ def refine_folder(ai, *, folder: str, docs: list[dict], on_progress=None, should
                        f"Ordner: {naming.display_folder(folder)}\nDokumente ({len(docs)} insgesamt"
                        f"{', Auswahl' if len(sample) < len(lines) else ''}):\n" + "\n".join(sample),
                        prompts.REFINE_SCHEMA, "unterteilen", max_tokens=700)
-    last = folder.split("/")[-1].lower()
+    last = naming.fold(folder.split("/")[-1])
     subs, seen = [], set()
     for s in raw.get("subfolders") or []:
         name = _clean_sub(s.get("name"))
-        if not name or name.lower() in seen or name.lower() == last:
+        if not name or naming.fold(name) in seen or naming.fold(name) == last:
             continue
-        seen.add(name.lower())
+        seen.add(naming.fold(name))
         subs.append({"name": name, "description": str(s.get("description") or "")[:140]})
     subs = subs[:8]
     if not subs:

@@ -517,17 +517,18 @@ class Pipeline:
         s = item["suggestion"] or {}
         if folder is None and not s.get("folder"):
             raise ValueError("Bitte zuerst einen Ordner wählen.")
-        folder = naming.clean_folder(folder if folder is not None else s.get("folder", ""))
         src = Path(item["src"])
         if not src.exists():
             raise FileNotFoundError("Die Datei ist nicht mehr im Scan-Ordner.")
         copy_mode = item["origin"] == "reorg" and self.reorg_target is not None
         root = self.reorg_target if copy_mode else self.library_root
+        # Neue Ebenen ohne Umlaute, vorhandene Ordner in ihrer Schreibweise (sonst legt iCloud Doppel an)
+        folder = naming.resolve_folder(root, folder if folder is not None else s.get("folder", ""))
         target_dir = naming.folder_to_path(root, folder)
         stem = filename if filename else s.get("filename", src.name)
 
         if copy_mode:
-            if folder and folder not in self.reorg_folders:
+            if folder and not any(naming.same_folder(folder, f) for f in self.reorg_folders):
                 self.reorg_folders.append(folder)
                 if self.on_reorg_folder_added:
                     try:
@@ -541,7 +542,7 @@ class Pipeline:
                                      dst_sha=item.get("sha", "") or reader.file_hash(dst),
                                      dst_size=dst.stat().st_size, created_dirs=created, copy=True)
         elif item["origin"] == "reorg":
-            if folder and folder not in self.reorg_folders:
+            if folder and not any(naming.same_folder(folder, f) for f in self.reorg_folders):
                 self.reorg_folders.append(folder)
                 if self.on_reorg_folder_added:
                     try:

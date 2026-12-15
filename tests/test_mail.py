@@ -94,7 +94,7 @@ def test_booking_without_attachment_becomes_pdf(env):
     (env["inbox"] / "buchung.eml").write_bytes(booking_mail())
     assert _settled(api, 1)
     it = next(iter(api.pipeline.items.values()))
-    assert it["name"].endswith(".pdf") and "Buchungsbestätigung" in it["name"] and it["name"].startswith("2026-11-09")
+    assert it["name"].endswith(".pdf") and "Buchungsbestaetigung" in it["name"] and it["name"].startswith("2026-11-09")
     text = pymupdf.open(it["src"])[0].get_text()
     assert "Hotel Krone" in text and "Anreise 20.12.2026" in text
     api.shutdown()
@@ -110,7 +110,7 @@ def test_unclear_mail_is_asked_and_both_can_be_chosen(env):
     assert api.mail_choice(it["id"], "both")["data"] == 2
     assert _settled(api, 2)
     names = sorted(i["name"] for i in api.pipeline.items.values())
-    assert names[0] == "Nachtrag.pdf" and names[1].endswith("Vertragsänderung.pdf")
+    assert names[0] == "Nachtrag.pdf" and names[1].endswith("Vertragsaenderung.pdf")
     api.shutdown()
 
 

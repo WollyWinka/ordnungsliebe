@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from pathlib import Path
@@ -11,9 +12,32 @@ _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f
 MAX_NAME = 80
 
 
-def clean_part(name: str, fallback: str = "Dokument") -> str:
-    """Ein einzelner Datei- oder Ordnername ohne verbotene Zeichen (Windows/iCloud-tauglich)."""
-    name = unicodedata.normalize("NFC", name or "")
+_UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss", "ẞ": "SS"})
+
+
+def ascii_umlauts(text: str) -> str:
+    """ä→ae, ö→oe, ü→ue, ß→ss, andere Akzente weg (é→e).
+
+    iPhone/Mac speichern Umlaute zerlegt (u + ¨), Windows zusammengesetzt (ü). iCloud für Windows
+    hält beide Schreibweisen für verschiedene Namen, legt Doppel an und bleibt beim Hochladen
+    hängen. Namen, die Ordnungsliebe neu vergibt, enthalten deshalb keine Umlaute/Akzente."""
+    text = unicodedata.normalize("NFC", text or "").translate(_UMLAUTS)
+    if text.isascii():
+        return text
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return unicodedata.normalize("NFC", text)
+
+
+def fold(name: str) -> str:
+    """Vergleichsschlüssel: gleich für „Steuererklärung“ (beide Schreibweisen), „Steuererklaerung“, „steuererklärung“."""
+    return ascii_umlauts(name).casefold()
+
+
+def clean_part(name: str, fallback: str = "Dokument", ascii: bool = True) -> str:
+    """Ein einzelner Datei- oder Ordnername ohne verbotene Zeichen (Windows/iCloud-tauglich).
+
+    ascii=False nur für reine Anzeigenamen (z. B. Personen in den Einstellungen)."""
+    name = ascii_umlauts(name) if ascii else unicodedata.normalize("NFC", name or "")
     name = _BAD.sub(" ", name)
     name = re.sub(r"\s+", " ", name).strip(" .")
     if len(name) > MAX_NAME:
@@ -67,9 +91,39 @@ def unique_path(target: Path) -> Path:
         i += 1
 
 
-def folder_to_path(root: Path, folder: str) -> Path:
+def _existing_dir(parent: Path, name: str) -> str:
+    """Vorhandener Unterordner mit gleichem Schlüssel (andere Umlaut-Schreibweise/Großschreibung) oder name."""
+    key = fold(name)
+    try:
+        with os.scandir(parent) as it:
+            same = [e.name for e in it if fold(e.name) == key and e.is_dir()]
+    except OSError:
+        return name
+    if not same or name in same:
+        return name
+    # Gibt es beide Schreibweisen schon, den Ordner vom iPhone/Mac (zerlegte Umlaute) nehmen: das ist das Original
+    same.sort(key=lambda n: (n == unicodedata.normalize("NFC", n), n))
+    return same[0]
+
+
+def resolve_folder(root: Path, folder: str) -> str:
+    """Bereinigter Ordnerpfad; Ebenen, die es schon gibt, in ihrer Schreibweise auf der Platte."""
     rel = clean_folder(folder)
+    parts, current = [], root
+    for part in rel.split("/") if rel else []:
+        part = _existing_dir(current, part)
+        parts.append(part)
+        current = current / part
+    return "/".join(parts)
+
+
+def folder_to_path(root: Path, folder: str) -> Path:
+    rel = resolve_folder(root, folder)
     return root.joinpath(*rel.split("/")) if rel else root
+
+
+def same_folder(a: str, b: str) -> bool:
+    return fold(a or "") == fold(b or "")
 
 
 def display_folder(folder: str) -> str:
@@ -88,15 +142,19 @@ def _split_suffix(filename: str) -> tuple[str, str]:
 
 def strip_person(folder: str, filename: str, persons: list[str]) -> tuple[str, str]:
     """Entfernt einen Personennamen aus Ordner (letzte Ebene) und Dateiname (Endung „ – Name“)."""
-    names = {p.strip().lower() for p in persons if p and p.strip()}
+    names = {fold(p.strip()) for p in persons if p and p.strip()}
     parts = [p for p in (folder or "").split("/") if p]
-    if len(parts) > 1 and parts[-1].lower() in names:
+    if len(parts) > 1 and fold(parts[-1]) in names:
         parts = parts[:-1]
     stem, suffix = _split_suffix(filename)
     for name in names:
-        tail = PERSON_SEP.lower() + name
-        if stem.lower().endswith(tail):
-            stem = stem[: -len(tail)].rstrip()
+        tail = fold(PERSON_SEP) + name
+        if fold(stem).endswith(tail):
+            # Länge im Original bestimmen: Schlüssel und Original können verschieden lang sein (ü → ue)
+            for cut in range(len(stem), -1, -1):
+                if fold(stem[cut:]) == tail:
+                    stem = stem[:cut].rstrip()
+                    break
             break
     return "/".join(parts), stem + suffix
 

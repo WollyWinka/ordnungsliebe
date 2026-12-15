@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from .. import paths
+from ..core import naming
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +33,23 @@ def _query(text: str) -> str:
     """Nutzereingabe → FTS-Abfrage: alle Wörter müssen vorkommen, Wortanfänge genügen."""
     words = [w.strip("-") for w in _TOKEN.findall(text or "")]
     words = [w for w in words if w][:12]
-    return " AND ".join(f'"{w}"*' for w in words)
+    return " AND ".join(_variants(w) for w in words)
+
+
+_REVERSE = (("ae", "ä"), ("oe", "ö"), ("ue", "ü"), ("Ae", "Ä"), ("Oe", "Ö"), ("Ue", "Ü"))
+
+
+def _variants(word: str) -> str:
+    """„Kündigung“ findet auch „Kuendigung“ (neue Dateinamen ohne Umlaute) und umgekehrt."""
+    forms = [word, naming.ascii_umlauts(word)]
+    back = word
+    for a, b in _REVERSE:
+        back = back.replace(a, b)
+    forms.append(back)
+    forms = list(dict.fromkeys(f for f in forms if f))
+    if len(forms) == 1:
+        return f'"{word}"*'
+    return "(" + " OR ".join(f'"{f}"*' for f in forms) + ")"
 
 
 class SearchIndex:

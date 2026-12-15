@@ -297,9 +297,11 @@ async function pickFolder(origin, current) {
   const list = (await tryCall("folders", origin)) || [];
   let filter = "";
   const allowNew = true;
+  // „Küche“ findet auch „Kueche“ (neue Ordner ohne Umlaute) und beide iCloud-Schreibweisen
+  const fold = (t) => (t || "").normalize("NFC").toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss");
   const draw = () => {
-    const f = filter.toLowerCase();
-    const items = list.filter((x) => !f || x.display.toLowerCase().includes(f));
+    const f = fold(filter);
+    const items = list.filter((x) => !f || fold(x.display).includes(f));
     const ul = $modal.querySelector(".folderlist");
     ul.innerHTML = items.map((x) => `<li><button type="button" class="${x.path === current ? "on" : ""}" data-act="pick" data-path="${esc(x.path)}">${I.folder(22)} ${esc(x.display)}</button></li>`).join("")
       || `<li class="muted small" style="padding:0.75rem">Kein passender Ordner.</li>`;
@@ -310,7 +312,7 @@ async function pickFolder(origin, current) {
     ${allowNew ? `<div class="stack g8"><span class="label">Oder neuen Ordner anlegen</span>
       <div class="row g8"><input class="text" id="newfolder" value="${esc(current ? current + "/" : "")}" placeholder="z. B. Versicherungen/Haftpflicht" aria-label="Neuer Ordner">
       <button type="button" class="btn" data-act="new">Anlegen</button></div>
-      <span class="tiny muted">Unterordner mit „/“ trennen – z. B. „Arbeit/Gehalt/Entgeltnachweise“. Ich merke mir, dass solche Dokumente künftig dorthin gehören.</span></div>` : ""}
+      <span class="tiny muted">Unterordner mit „/“ trennen – z. B. „Arbeit/Gehalt/Entgeltnachweise“. Ich merke mir, dass solche Dokumente künftig dorthin gehören. Umlaute schreibe ich als ae, oe, ue, damit iCloud nicht hängen bleibt.</span></div>` : ""}
     <div class="btns"><button type="button" class="btn" data-act="cancel">Abbrechen</button></div>`, {
     filter: (el) => { filter = el.value; draw(); },
     pick: (el) => closeModal(el.dataset.path),
@@ -2520,7 +2522,7 @@ function drawStructure() {
     <main class="wrap wide" style="gap:1.375rem">
       <div class="row between wrapflex g20" style="align-items:flex-end">
         <div class="stack g8" style="flex:1 1 32rem"><h1 class="title">So würde ich deine ${st.count} Dokumente ordnen</h1>
-        <p class="lead">Klicke auf einen Ordnernamen, um ihn zu ändern. Noch wird nichts verschoben.</p></div>
+        <p class="lead">Klicke auf einen Ordnernamen, um ihn zu ändern. Noch wird nichts verschoben. Umlaute schreibe ich als ae, oe, ue, damit iCloud nicht hängen bleibt.</p></div>
         <div class="notice ok" style="padding:0.75rem 1rem;align-items:center">${I.shield()}<span style="font-weight:600">${(S.state.reorg || {}).target ? "Deine Ablage bleibt unberührt – ich kopiere in den neuen Ordner" : "Sicherung erstellt – alles lässt sich wiederherstellen"}</span></div>
       </div>
       <div class="row g10 wrapflex">

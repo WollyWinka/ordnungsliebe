@@ -850,16 +850,16 @@ def test_refine_big_folder_moves_with_undo(env):
     assert wait_for(lambda: api.refiner.status()["phase"] == "review", timeout=60), api.refiner.status()
     prop = api.refine_proposal()["data"]
     subs = {s["name"]: s for s in prop["subfolders"]}
-    assert set(subs) == {"Entgeltnachweise", "Verträge"}
+    assert set(subs) == {"Entgeltnachweise", "Vertraege"}
     assert len(subs["Entgeltnachweise"]["docs"]) == 14 and [d["name"] for d in prop["stay"]] == ["Kantine.pdf"]
-    one_contract = subs["Verträge"]["docs"][0]["i"]
-    r = api.refine_apply([{"name": "Verträge", "new_name": "Vertrag & Zusätze"}, {"name": "Entgeltnachweise", "new_name": "Entgeltnachweise"}],
+    one_contract = subs["Vertraege"]["docs"][0]["i"]
+    r = api.refine_apply([{"name": "Vertraege", "new_name": "Vertrag & Zusätze"}, {"name": "Entgeltnachweise", "new_name": "Entgeltnachweise"}],
                          {str(one_contract): ""})
     assert r["ok"], r
     assert wait_for(lambda: api.refiner.status()["phase"] == "done", timeout=60)
     assert api.refiner.status()["moved"] == 25
     assert len(list((arbeit / "Entgeltnachweise").glob("*.pdf"))) == 14
-    assert len(list((arbeit / "Vertrag & Zusätze").glob("*.pdf"))) == 11
+    assert len(list((arbeit / "Vertrag & Zusaetze").glob("*.pdf"))) == 11
     assert len(list(arbeit.glob("*.pdf"))) == 2
     # Lernen: ein neuer Entgeltnachweis landet im Unterordner
     m = api.memory.similar("Firma Muster GmbH Entgeltnachweis Monat 99")[0]

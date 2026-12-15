@@ -427,9 +427,9 @@ class Api:
         if "persons" in changes:
             names, seen = [], set()
             for n in changes["persons"] or []:
-                n = naming.clean_part(str(n), "")[:40]
-                if n and n.lower() not in seen:
-                    seen.add(n.lower())
+                n = naming.clean_part(str(n), "", ascii=False)[:40]  # Anzeige; im Dateinamen ohne Umlaute
+                if n and naming.fold(n) not in seen:
+                    seen.add(naming.fold(n))
                     names.append(n)
             changes["persons"] = names[:12]
         if "person_mode" in changes and changes["person_mode"] not in ("dateiname", "unterordner", "merken"):
@@ -481,7 +481,7 @@ class Api:
         clean = naming.clean_part(name, "")
         if not clean:
             raise ValueError("Bitte einen Namen eingeben.")
-        target = Path(parent) / clean
+        target = Path(parent) / naming._existing_dir(Path(parent), clean)
         target.mkdir(parents=False, exist_ok=True)
         return {"path": str(target), "display": setup.pretty_path(str(target))}
 

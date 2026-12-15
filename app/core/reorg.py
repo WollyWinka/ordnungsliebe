@@ -517,7 +517,7 @@ def _finish_copy_impl(self) -> dict:
             continue
         rel_parent = d["rel"].split("/")[:-1]
         folder = naming.clean_folder("/".join([LEFTOVER] + rel_parent))
-        target_file = naming.fit_path(naming.folder_to_path(target, folder) / src.name)
+        target_file = naming.fit_path(naming.folder_to_path(target, folder) / naming.ascii_umlauts(src.name))
         try:
             created = [str(p) for p in library.missing_parents(target_file)]
             dst = library.copy_file(src, target_file, sha=d.get("sha", ""))
@@ -621,7 +621,8 @@ def undo_group(gid: str, history, memory, dup, moved=None) -> dict:
     root = Path(group.get("library", ""))
     for rel in ([] if group.get("target") else group.get("removed_dirs", [])):
         try:
-            naming.folder_to_path(root, rel).mkdir(parents=True, exist_ok=True)
+            # Genau so wiederherstellen, wie er hieß (nicht umbenennen)
+            root.joinpath(*[p for p in rel.split("/") if p]).mkdir(parents=True, exist_ok=True)
         except OSError:
             pass
     ok = failed = 0
