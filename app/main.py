@@ -36,6 +36,58 @@ def _single_instance() -> bool:
     return not already
 
 
+def _load_webview():
+    import webview  # als echte Anweisung, damit PyInstaller es mitpackt
+    return webview
+
+
+def _load_api():
+    from .api import Api, make_bridge
+    return Api, make_bridge
+
+
+def _import_with_retry(load, attempts: int = 12, pause: float = 1.5):
+    """Lädt Programmteile; wartet kurz, wenn Windows eine Programmdatei gerade festhält.
+
+    Direkt nach einem Update prüft oft der Virenscanner die neuen Dateien. Solange er das tut,
+    meldet Windows „DLL load failed … von einem anderen Prozess verwendet“. Nach ein paar
+    Sekunden ist die Datei wieder frei."""
+    import time
+    log = logging.getLogger(__name__)
+    for i in range(attempts):
+        try:
+            return load()
+        except ImportError as e:
+            if "DLL load failed" not in str(e) or i == attempts - 1:
+                raise
+            log.warning("Programmdatei noch gesperrt (%s) – neuer Versuch in %.1f s", e, pause)
+            time.sleep(pause)
+
+
+def _show_start_error(exc: BaseException) -> None:
+    """Statt der englischen Fehlermeldung von Windows ein verständlicher Hinweis."""
+    logging.getLogger(__name__).exception("Start fehlgeschlagen", exc_info=exc)
+    text = ("Ordnungsliebe konnte gerade nicht starten.\n\n"
+            "Meist hilft es, eine Minute zu warten und Ordnungsliebe dann noch einmal zu öffnen. "
+            "Klappt es danach immer noch nicht, starte bitte den Computer neu.\n\n"
+            f"Technische Angabe: {type(exc).__name__}: {exc}")
+    if sys.platform.startswith("win"):
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, "Ordnungsliebe", 0x30)  # type: ignore[attr-defined]
+    else:
+        print(text, file=sys.stderr)
+
+
+def run() -> None:
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException as e:  # noqa: BLE001 – letzte Stelle, an der wir freundlich melden können
+        _show_start_error(e)
+        sys.exit(1)
+
+
 def _free_port() -> int:
     """Jedes Mal eine neue lokale Adresse: so kann die Anzeige nie eine alte Oberfläche aus dem
     Zwischenspeicher zeigen (z. B. nach einem Update)."""
@@ -60,10 +112,10 @@ def main() -> None:
     _setup_logging()
     if not _single_instance():
         return
-    import webview
+    webview = _import_with_retry(_load_webview)
 
     from . import APP_NAME, paths
-    from .api import Api, make_bridge
+    Api, make_bridge = _import_with_retry(_load_api)
 
     api = Api()
     s = api.settings_store.get()
